@@ -1,0 +1,7 @@
+.godot/
+build/
+android/
+export.log
+*.keystore
+*.jks
+*.tmp

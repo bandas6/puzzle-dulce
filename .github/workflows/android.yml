@@ -1,0 +1,195 @@
+# Compila Dulcería para Android y lo sube a Google Play.
+#
+# - Cada push: prueba automática del juego + compilación del .aab (queda como artefacto).
+# - Manual (Actions → Android → Run workflow) o al crear una etiqueta v1.2.3: además lo sube a Play Console.
+#
+# Secretos (Settings → Secrets and variables → Actions → Secrets):
+#   ANDROID_KEYSTORE_BASE64     tu clave de subida (.keystore) en base64
+#   ANDROID_KEYSTORE_ALIAS      alias de la clave
+#   ANDROID_KEYSTORE_PASSWORD   contraseña (la del almacén y la de la clave deben ser iguales)
+#   PLAY_SERVICE_ACCOUNT_JSON   clave JSON de la cuenta de servicio de Google Play
+# Variables (misma pantalla → Variables):
+#   ANDROID_PACKAGE             p. ej. com.tunombre.dulceria (si no, usa el de export_presets.cfg)
+#   VERSION_CODE_OFFSET         se suma al número de ejecución para el versionCode (opcional)
+# Guía completa: PUBLICAR.md
+
+name: Android
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      track:
+        description: 'Pista de Google Play'
+        type: choice
+        options: [internal, alpha, beta, production]
+        default: internal
+      status:
+        description: 'Estado de la versión (draft = borrador para revisar en Play Console)'
+        type: choice
+        options: [completed, draft]
+        default: completed
+      version_name:
+        description: 'Nombre de versión visible, p. ej. 0.2.0 (vacío = el de export_presets.cfg)'
+        type: string
+        default: ''
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: '4.7'
+  GODOT_RELEASE: '4.7-stable'
+
+jobs:
+  probar:
+    name: Probar el juego
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Caché de Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_RELEASE }}-editor
+
+      - name: Descargar Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_RELEASE}_linux.x86_64 ~/godot/godot
+
+      - name: Importar el proyecto
+        run: ~/godot/godot --headless --path . --import 2>&1 | tee import.log
+
+      - name: Prueba automática (el bot juega todos los modos y prueba los desbloqueos)
+        run: |
+          timeout 600 ~/godot/godot --headless --path . -- --autoplay 2>&1 | tee autoplay.log
+          if grep -q "SCRIPT ERROR" import.log autoplay.log; then
+            echo "::error::Hay errores de script"; exit 1
+          fi
+          grep -q "AUTOPLAY OK" autoplay.log || { echo "::error::La prueba automática no terminó"; exit 1; }
+          grep -q "DESBLOQUEO OK" autoplay.log || { echo "::error::Falló la prueba de desbloqueos"; exit 1; }
+
+  compilar:
+    name: Compilar y subir
+    needs: probar
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+      KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;35.0.1 platforms;android-35 cmake;3.10.2.4988404 ndk;28.1.13356709'
+
+      - name: Caché de Godot y plantillas
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_RELEASE }}-editor-templates
+
+      - name: Descargar Godot y plantillas de exportación
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot ~/.local/share/godot/export_templates
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_RELEASE}_linux.x86_64 ~/godot/godot
+          curl -fsSL -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -q /tmp/templates.tpz -d /tmp/tpl
+          mv /tmp/tpl/templates ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+
+      - name: Configurar el editor (rutas de Java y Android SDK)
+        run: |
+          ~/godot/godot --headless --editor --quit --path . > /dev/null 2>&1 || true
+          F=~/.config/godot/editor_settings-${GODOT_VERSION}.tres
+          test -f "$F" || printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > "$F"
+          sed -i '/^export\/android\/java_sdk_path/d;/^export\/android\/android_sdk_path/d' "$F"
+          echo "export/android/java_sdk_path = \"$JAVA_HOME\"" >> "$F"
+          echo "export/android/android_sdk_path = \"$ANDROID_HOME\"" >> "$F"
+          grep "export/android/.*_path" "$F"
+
+      - name: Datos de la versión
+        id: ver
+        run: |
+          CODE=$(( ${{ github.run_number }} + ${{ vars.VERSION_CODE_OFFSET || 0 }} ))
+          NAME="${{ inputs.version_name }}"
+          if [ -z "$NAME" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then NAME="${GITHUB_REF_NAME#v}"; fi
+          sed -i "s/^version\/code=.*/version\/code=$CODE/" export_presets.cfg
+          if [ -n "$NAME" ]; then sed -i "s/^version\/name=.*/version\/name=\"$NAME\"/" export_presets.cfg; fi
+          if [ -n "${{ vars.ANDROID_PACKAGE }}" ]; then sed -i "s/^package\/unique_name=.*/package\/unique_name=\"${{ vars.ANDROID_PACKAGE }}\"/" export_presets.cfg; fi
+          PKG=$(sed -n 's/^package\/unique_name="\(.*\)"/\1/p' export_presets.cfg)
+          echo "package=$PKG" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          grep -E "^(version/code|version/name|package/unique_name)=" export_presets.cfg
+
+      - name: Clave de firma
+        id: firma
+        run: |
+          mkdir -p build
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEYSTORE_ALIAS" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "real=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Sin ANDROID_KEYSTORE_BASE64: se firma con una clave temporal. Ese .aab NO se puede subir a Google Play."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/upload.keystore" -alias temporal -keyalg RSA -keysize 2048 \
+              -validity 1 -storepass temporal -keypass temporal -dname "CN=Temporal" -noprompt
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=temporal" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=temporal" >> "$GITHUB_ENV"
+            echo "real=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
+
+      - name: Exportar el .aab
+        run: |
+          ~/godot/godot --headless --path . --import > /dev/null 2>&1 || true
+          ~/godot/godot --headless --path . --install-android-build-template --export-release "Android" build/dulceria.aab 2>&1 | tee export.log
+          test -s build/dulceria.aab || { echo "::error::No se generó build/dulceria.aab (revisa export.log arriba)"; exit 1; }
+          ls -lh build/dulceria.aab
+
+      - name: Guardar el .aab
+        uses: actions/upload-artifact@v4
+        with:
+          name: dulceria-${{ steps.ver.outputs.code }}${{ steps.firma.outputs.real != 'true' && '-clave-temporal' || '' }}
+          path: build/dulceria.aab
+          retention-days: 30
+
+      - name: Subir a Google Play
+        if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && steps.firma.outputs.real == 'true' && env.PLAY_JSON != ''
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ steps.ver.outputs.package }}
+          releaseFiles: build/dulceria.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+
+      - name: Aviso si no se subió
+        if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && (steps.firma.outputs.real != 'true' || env.PLAY_JSON == '')
+        run: |
+          echo "::warning::No se subió a Google Play. Faltan los secretos de firma o PLAY_SERVICE_ACCOUNT_JSON. El .aab quedó en Artifacts."
