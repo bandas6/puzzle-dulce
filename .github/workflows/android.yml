@@ -1,6 +1,6 @@
 # Compila Dulcería para Android y lo sube a Google Play.
 #
-# - Cada push: prueba automática del juego + compilación del .aab (queda como artefacto).
+# - Cada push: prueba automática del juego + compilación del .aab y de un .apk para probar en el celular (quedan como artefactos).
 # - Manual (Actions → Android → Run workflow) o al crear una etiqueta v1.2.3: además lo sube a Play Console.
 #
 # Secretos (Settings → Secrets and variables → Actions → Secrets):
@@ -179,6 +179,23 @@ jobs:
         with:
           name: dulceria-${{ steps.ver.outputs.code }}${{ steps.firma.outputs.real != 'true' && '-clave-temporal' || '' }}
           path: build/dulceria.aab
+          retention-days: 30
+
+      - name: Crear un .apk para instalar en el celular
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --mode=universal --bundle=build/dulceria.aab --output="$RUNNER_TEMP/dulceria.apks" \
+            --ks="$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" --ks-key-alias="$GODOT_ANDROID_KEYSTORE_RELEASE_USER" \
+            --ks-pass="pass:$GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD" --key-pass="pass:$GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"
+          unzip -o -q "$RUNNER_TEMP/dulceria.apks" universal.apk -d "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/universal.apk" build/dulceria.apk
+          ls -lh build/dulceria.apk
+
+      - name: Guardar el .apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: dulceria-apk-${{ steps.ver.outputs.code }}
+          path: build/dulceria.apk
           retention-days: 30
 
       - name: Subir a Google Play
