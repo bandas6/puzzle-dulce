@@ -47,7 +47,38 @@ func play(b: Board, max_shots: int = 150) -> int:
 	return n
 
 
+func _debug_level(lvl: int) -> void:
+	var b := Board.new()
+	b.setup({}, "caramelo", lvl, true)
+	print(b.spec.shape, " paleta=", b.spec.palette)
+	var n := 0
+	while not b.over and not b.won and n < 60:
+		b.angle = bot_angle(b)
+		b.fire()
+		var k := 0
+		while b.shooting and k < 600:
+			b.step(1.0 / 60.0)
+			k += 1
+		if k >= 600:
+			print("ATASCADO ", b.shot_p)
+		b.step(0.05)
+		n += 1
+		if n <= 5 or n % 20 == 0:
+			var desc := []
+			for r in b.grid.size():
+				var line := ""
+				for v in b.grid[r]:
+					line += "." if v == null else (v.k.substr(0, 1) if v.k != "" else str(v.c)) + ("f" if v.f > 0 else "")
+				desc.append(line)
+			print(n, " quedan=", b.colored_left(), " pts=", b.score, " top=", int(b.top), " cur=", b.cur, " ang=", snappedf(b.angle, 0.01), " ", desc)
+	print("fin over=", b.over, " won=", b.won)
+
+
 func _run() -> void:
+	if OS.has_environment("DEBUG_LEVEL"):
+		_debug_level(int(OS.get_environment("DEBUG_LEVEL")))
+		get_tree().quit()
+		return
 	var ok := true
 	Save.data = Save.fresh()
 	seed(42)
@@ -62,20 +93,72 @@ func _run() -> void:
 		if b.score <= 0:
 			ok = false
 		b.queue_free()
+	# Niveles: validez de los primeros 7 capítulos.
+	var bad := 0
+	for ch in 7:
+		var shapes := {}
+		for pos in range(1, 16):
+			var n := ch * 15 + pos
+			var sp := LevelGen.build(n)
+			if shapes.has(sp.shape):
+				print("NIVEL %d repite forma %s en el capítulo" % [n, sp.shape])
+				bad += 1
+			shapes[sp.shape] = true
+			var tb := Board.new()
+			tb.setup({}, "caramelo", n, true)
+			var reach := {}
+			var q := []
+			for c in tb.grid[0].size():
+				if tb.grid[0][c] != null:
+					reach[Vector2i(0, c)] = true
+					q.append(Vector2i(0, c))
+			while q.size() > 0:
+				var cc: Vector2i = q.pop_back()
+				for nb in tb.nbrs(cc.x, cc.y):
+					if tb.getc(nb.x, nb.y) != null and not reach.has(nb):
+						reach[nb] = true
+						q.append(nb)
+			var total := 0
+			for r in tb.grid.size():
+				for c in tb.grid[r].size():
+					if tb.grid[r][c] != null:
+						total += 1
+			var why := ""
+			if reach.size() != total:
+				why += " sueltos=%d" % (total - reach.size())
+			if tb.colored_left() < 6:
+				why += " pocos_caramelos"
+			if sp.goal == "rescue" and sp.bears < 1:
+				why += " sin_ositos"
+			if sp.goal == "frost" and sp.frost < 1:
+				why += " sin_glaseados"
+			if tb.cell_pos(tb.grid.size() - 1, 0).y + Board.R > Board.DANGER - Board.RH * 2:
+				why += " muy_largo"
+			if why != "":
+				print("NIVEL %d (%s) inválido:%s" % [n, sp.shape, why])
+				bad += 1
+			tb.free()
+	if bad == 0:
+		print("NIVELES OK (105 revisados)")
+	else:
+		ok = false
 	var wins := 0
-	for lvl in [1, 2, 3, 5, 8, 12, 20]:
+	var tried := 0
+	for lvl in [1, 2, 3, 4, 5, 8, 11, 13, 16, 20, 25, 31, 38, 46, 53, 61, 68, 76, 90, 100]:
 		var b := Board.new()
 		b.interactive = false
 		add_child(b)
 		b.set_process(false)
 		b.setup({}, "caramelo", lvl, true)
+		var sp: Dictionary = b.spec
 		var n := play(b)
-		var spec := Catalog.level_spec(lvl)
-		print("NIVEL %d filas=%d colores=%d glaseado=%.2f baja_cada=%d -> %s en %d disparos (par %d), %d puntos" % [lvl, spec.rows, spec.nc, spec.frost, spec.drop, "gana" if b.won else "pierde", n, b.par, b.score])
+		print("NIVEL %d cap%d %s/%s meta=%s%s colores=%d baja_cada=%d -> %s en %d disparos (par %d), %d puntos" % [lvl, sp.ch + 1, sp.shape, sp.pattern, sp.goal, " difícil" if sp.hard else (" fácil" if sp.easy else ""), sp.nc, sp.drop, "gana" if b.won else "pierde", n, b.par, b.score])
 		wins += int(b.won)
+		tried += 1
 		b.queue_free()
-	if wins < 4:
-		print("AVISO: el bot ganó pocos niveles (%d)" % wins)
+	print("El bot ganó %d de %d niveles" % [wins, tried])
+	if wins < tried / 2:
+		print("AVISO: el bot ganó pocos niveles")
 	# Desbloqueos.
 	Save.data = Save.fresh()
 	Save.data.points = 5000
@@ -160,6 +243,16 @@ func _shots(dir: String) -> void:
 		b.queue_redraw()
 		await _snap("%s/juego_%s.png" % [dir, art])
 	Save.data.art = "caramelo"
+	Save.data.level = 1
+	for lvl in [3, 8, 12, 16, 22, 33, 47, 52, 64, 79]:
+		main.show_game("niveles", lvl)
+		main.screen.board.set_process(false)
+		main.screen.board.queue_redraw()
+		await _snap("%s/nivel_%03d.png" % [dir, lvl])
+	Save.data.level = 16
+	main.show_game("niveles", 16)
+	await get_tree().create_timer(0.4).timeout
+	await _snap(dir + "/capitulo.png")
 	main.show_game("niveles", 3)
 	var g = main.screen
 	g.board.set_process(false)

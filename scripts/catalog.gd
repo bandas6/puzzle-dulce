@@ -38,7 +38,7 @@ const ART_ORDER := ["caramelo", "jardin", "noche", "arrecife", "pixel"]
 const MODES := {
 	"niveles": {
 		"name": "Niveles", "cost": 0, "mech": {},
-		"desc": "Limpia el tablero antes de que baje la plataforma. Los glaseados se derriten al reventar algo a su lado.",
+		"desc": "Capítulos de 15 niveles con formas, obstáculos y objetivos distintos.",
 	},
 	"marea": {
 		"name": "Marea sin fin", "cost": 1500, "mech": {"push": 7, "frost": 0.08},
@@ -58,16 +58,6 @@ const MODES := {
 	},
 }
 const MODE_ORDER := ["niveles", "marea", "cosecha", "racha", "reloj"]
-
-
-## Curva de niveles: filas, colores, proporción de glaseados y disparos antes de que baje la plataforma.
-static func level_spec(n: int) -> Dictionary:
-	return {
-		"rows": mini(4 + int((n + 1) / 2), 9),
-		"nc": 3 + int(n >= 3) + int(n >= 8),
-		"frost": 0.0 if n < 2 else minf(0.28, 0.08 + (n - 2) * 0.02),
-		"drop": maxi(7, 11 - int(n / 4)),
-	}
 
 
 static func c(art: String, key: String) -> Color:

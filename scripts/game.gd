@@ -32,6 +32,49 @@ func start(p_mode: String, p_level: int) -> void:
 	board.add_child(pause)
 	_layout()
 	resized.connect(_layout)
+	_intro.call_deferred()
+
+
+## Al empezar: tarjeta de capítulo (y de los ositos la primera vez) o un aviso con el objetivo.
+func _intro() -> void:
+	if mode != "niveles":
+		main.toast(Catalog.MODES[mode].desc)
+		return
+	var sp: Dictionary = board.spec
+	var first_time := level >= Save.level()
+	var head := "Nivel %d · %s" % [level, LevelGen.SHAPE_NAMES[sp.shape]]
+	if first_time and (sp.pos == 1 or level == 8):
+		var kind: String = sp.new_kind if sp.pos == 1 else "bear"
+		board.set_process(false)
+		board.interactive = false
+		var v := _open_popup()
+		var ink := Catalog.c(Save.art(), "ink")
+		if sp.pos == 1:
+			var sub := UI.label("Capítulo %d" % (sp.ch + 1), 26, Color(ink, 0.75))
+			sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			v.add_child(sub)
+			v.add_child(_title(LevelGen.chapter_name(sp.ch)))
+		else:
+			v.add_child(_title("¡Ositos de goma!"))
+		if kind != "":
+			v.add_child(KindSample.new(Save.art(), kind))
+			var kn := UI.label(LevelGen.KIND_NAMES[kind], 30, ink)
+			kn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			v.add_child(kn)
+		var txt := LevelGen.chapter_intro(sp.ch) if sp.pos == 1 else "Están atrapados en burbujas. No se revientan: corta lo que los sostiene para que caigan."
+		var body := UI.label(txt, 26, ink)
+		body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(body)
+		var g := UI.label(head + "\n" + LevelGen.goal_text(sp), 28, Catalog.c(Save.art(), "accent"))
+		g.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(g)
+		_btn(v, "¡A jugar!", "main", func():
+			_close_popup()
+			board.set_process(true)
+			board.interactive = true)
+		return
+	var extra := "\n¡Nivel difícil! Puntos x1,5" if sp.hard else ""
+	main.toast(head + "\n" + LevelGen.goal_text(sp) + extra)
 
 
 func _layout() -> void:
@@ -87,6 +130,10 @@ func _on_finished(win: bool) -> void:
 		v.add_child(_title("Fin de partida"))
 	if win:
 		v.add_child(UI.StarRow.new(stars, 44))
+		if board.hard:
+			var hl := UI.label("Nivel difícil: puntos x1,5", 26, Catalog.c(Save.art(), "accent"))
+			hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			v.add_child(hl)
 	var big := UI.label("%s puntos" % UI.fmt(score), 56, ink)
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(big)
@@ -196,3 +243,25 @@ func _btn(v: VBoxContainer, text: String, kind: String, cb: Callable) -> void:
 	var b := UI.button(text, 34, kind)
 	b.pressed.connect(cb)
 	v.add_child(b)
+
+
+## Muestra de un obstáculo entre dos caramelos normales.
+class KindSample extends Control:
+	var art := "caramelo"
+	var kind := ""
+
+	func _init(p_art: String, p_kind: String) -> void:
+		art = p_art
+		kind = p_kind
+		custom_minimum_size = Vector2(0, 120)
+
+	func _process(_dt: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		var samples := {"frost": {"c": 0, "f": 1}, "block": {"k": "block"}, "bomb": {"k": "bomb"},
+			"c2": {"c": 0, "c2": 3}, "frost2": {"c": 1, "f": 2}, "cam": {"c": 3, "k": "cam"}, "bear": {"k": "bear"}}
+		var mid := Vector2(size.x / 2, size.y / 2)
+		Arts.ball(self, art, mid + Vector2(-96, 0), 40, {"c": 0})
+		Arts.ball(self, art, mid, 46, samples.get(kind, {"c": 2}))
+		Arts.ball(self, art, mid + Vector2(96, 0), 40, {"c": 3})

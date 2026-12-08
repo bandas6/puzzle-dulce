@@ -81,6 +81,10 @@ func _build() -> void:
 	play.custom_minimum_size.y = 104
 	play.pressed.connect(func(): main.show_game("niveles", Save.level()))
 	hcol.add_child(play)
+	var lv := Save.level()
+	var chl := UI.label("Capítulo %d: %s · nivel %d de %d" % [LevelGen.chapter_of(lv) + 1, LevelGen.chapter_name(LevelGen.chapter_of(lv)), LevelGen.pos_of(lv), LevelGen.PER], 26, ink)
+	chl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hcol.add_child(chl)
 	var prog := UI.label("%d estrellas · %d niveles superados" % [Save.total_stars(), Save.level() - 1], 24, Color(ink, 0.75))
 	prog.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hcol.add_child(prog)

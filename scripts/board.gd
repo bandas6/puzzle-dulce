@@ -28,6 +28,12 @@ var frost := 0.0
 var drop_every := 0
 var since_drop := 0
 var happy_t := 0.0
+var spec: Dictionary = {}
+var goal := "clear"
+var hard := false
+var bears_total := 0
+var rescued := 0
+var palette: Array = [0, 1, 2, 3, 4]
 var par := 20
 var rng := RandomNumberGenerator.new()
 var shooting := false
@@ -66,18 +72,28 @@ func setup(p_mech: Dictionary, p_art: String, p_level: int, is_levels: bool, see
 
 func new_board(seed_value: int = 0) -> void:
 	if levelmode:
-		rng.seed = 7919 * level + 13
-		var s := Catalog.level_spec(level)
-		nc = s.nc
-		frost = s.frost
-		drop_every = s.drop
-		_fill(s.rows)
+		spec = LevelGen.build(level)
+		nc = spec.nc
+		frost = 0.0
+		drop_every = spec.drop
+		_fill(0)
+		grid = spec.grid.duplicate(true)
+		goal = spec.goal
+		hard = spec.hard
+		bears_total = spec.bears
+		rescued = 0
+		palette = spec.palette
+		par = spec.par
+		cur = pick()
+		nxt = pick()
+		return
 	else:
 		if seed_value:
 			rng.seed = seed_value
 		else:
 			rng.randomize()
 		nc = mini(5, 3 + level)
+		palette = range(nc)
 		frost = float(mech.get("frost", 0.0))
 		drop_every = int(mech.get("drop", 0))
 		_fill(mini(5 + level, 9))
@@ -119,7 +135,7 @@ func _gen_row(r: int, allow_frost: bool) -> Array:
 			var up = getc(r - 1, c)
 			if up != null:
 				col = up.c
-		row.append({"c": col, "f": allow_frost and frost > 0.0 and rng.randf() < frost})
+		row.append(LevelGen.cell(col, 1 if allow_frost and frost > 0.0 and rng.randf() < frost else 0))
 	return row
 
 
@@ -166,15 +182,17 @@ func colors() -> Array:
 	var s := {}
 	for row in grid:
 		for v in row:
-			if v != null and v.c >= 0:
+			if LevelGen.colored(v):
 				s[v.c] = true
+				if v.c2 >= 0:
+					s[v.c2] = true
 	return s.keys()
 
 
 func pick() -> Dictionary:
 	var cs := colors()
 	if cs.is_empty():
-		return {"c": 0}
+		return {"c": palette[0]}
 	return {"c": cs[randi() % cs.size()]}
 
 
@@ -182,9 +200,37 @@ func frosted() -> int:
 	var n := 0
 	for row in grid:
 		for v in row:
-			if v != null and v.f:
+			if v != null and v.f > 0:
 				n += 1
 	return n
+
+
+## Caramelos que hay que limpiar (las gomitas camaleón no cuentan: caen al ganar).
+func colored_left() -> int:
+	var n := 0
+	for row in grid:
+		for v in row:
+			if LevelGen.colored(v) and v.k == "":
+				n += 1
+	return n
+
+
+func bears_left() -> int:
+	var n := 0
+	for row in grid:
+		for v in row:
+			if v != null and v.k == "bear":
+				n += 1
+	return n
+
+
+func goal_done() -> bool:
+	match goal:
+		"rescue":
+			return bears_left() == 0
+		"frost":
+			return frosted() == 0
+	return colored_left() == 0
 
 
 func hits(p: Vector2) -> bool:
@@ -246,7 +292,7 @@ func find_cell(p: Vector2) -> Vector2i:
 ## Tamaño del grupo que se formaría poniendo este color en la celda (para el bot de pruebas).
 func group_if(cell: Vector2i, col: int) -> int:
 	_ensure_row(cell.x)
-	grid[cell.x][cell.y] = {"c": col, "f": false}
+	grid[cell.x][cell.y] = LevelGen.cell(col)
 	var n := flood(cell.x, cell.y).size()
 	grid[cell.x][cell.y] = null
 	return n
@@ -331,7 +377,7 @@ func land(p: Vector2, b: Dictionary) -> void:
 	var c := cell.y
 	_ensure_row(r)
 	var sp: String = b.get("sp", "")
-	grid[r][c] = {"c": -1 if sp != "" else int(b.c), "f": false}
+	grid[r][c] = LevelGen.cell(-1 if sp != "" else int(b.c))
 	var at := cell_pos(r, c)
 	var pop: Array = []
 	if sp == "sun":
@@ -353,37 +399,85 @@ func land(p: Vector2, b: Dictionary) -> void:
 		if g.size() >= 3:
 			pop = g
 	if pop.size() > 0:
+		var popped := {}
 		for q in pop:
-			_burst(cell_pos(q.x, q.y), grid[q.x][q.y].c)
-			grid[q.x][q.y] = null
-		var melted := 0
-		for q in pop:
-			for n in nbrs(q.x, q.y):
+			popped[q] = true
+		# Los globos de chicle explotan y se llevan todo lo que tocan (en cadena).
+		var bombs := 0
+		var queue := pop.duplicate()
+		var i := 0
+		while i < queue.size():
+			var a: Vector2i = queue[i]
+			i += 1
+			var is_bomb: bool = getc(a.x, a.y).k == "bomb"
+			for n in nbrs(a.x, a.y):
+				if popped.has(n):
+					continue
 				var v = getc(n.x, n.y)
-				if v != null and v.f:
-					v.f = false
+				if v == null:
+					continue
+				if is_bomb or v.k == "bomb":
+					popped[n] = true
+					queue.append(n)
+					if v.k == "bomb":
+						bombs += 1
+		# Glaseados vecinos: pierden una capa.
+		var melted := 0
+		var touched := {}
+		for a in popped:
+			for n in nbrs(a.x, a.y):
+				if popped.has(n) or touched.has(n):
+					continue
+				var v = getc(n.x, n.y)
+				if v != null and v.f > 0:
+					touched[n] = true
+					v.f -= 1
 					melted += 1
 					_burst(cell_pos(n.x, n.y), -2)
+		var saved := 0
+		for a in popped:
+			var v = grid[a.x][a.y]
+			if v.k == "bear":
+				saved += 1
+				_rescue_fx(cell_pos(a.x, a.y), v)
+			else:
+				_burst(cell_pos(a.x, a.y), v.c if LevelGen.colored(v) else -2)
+			grid[a.x][a.y] = null
+		rescued += saved
+		var before := rescued
 		var fl := _drop_floating()
-		var pts := pop.size() * 10 + melted * 15 + fl * 20 * (2 if fl > 4 else 1)
+		saved += rescued - before
+		var pts := popped.size() * 10 + melted * 15 + fl * 20 * (2 if fl > 4 else 1) + saved * 50 + bombs * 30
 		score += pts
 		say("+%d" % pts, at)
 		streak += 1
 		misses = 0
-		meter += fl + pop.size() * 0.34
-		Sfx.play("pop", 1.0 + minf(0.5, pop.size() * 0.04))
-		if pop.size() >= 5 or fl > 0 or sp != "":
-			happy_t = 1.4
+		meter += fl + popped.size() * 0.34
+		Sfx.play("pop", 1.0 + minf(0.5, popped.size() * 0.04))
 		if melted:
 			Sfx.play("melt")
 		if fl:
 			Sfx.play("drop")
+		if bombs:
+			Sfx.play("power")
+			_shake = 0.25
+			say("¡Pum!", at + Vector2(0, -70))
+		if saved:
+			say("¡Osito rescatado!" if saved == 1 else "¡%d ositos rescatados!" % saved, Vector2(W / 2, at.y - 110))
+		if popped.size() >= 5 or fl > 0 or sp != "" or saved > 0:
+			happy_t = 1.4
 	else:
 		streak = 0
 		misses += 1
 		Sfx.play("thud")
 	shots += 1
 	since_drop += 1
+	# Las gomitas camaleón cambian de color con cada disparo.
+	for row in grid:
+		for v in row:
+			if v != null and v.k == "cam":
+				var idx := palette.find(v.c)
+				v.c = palette[(idx + 1) % palette.size()]
 	if drop_every > 0 and since_drop >= drop_every:
 		top += RH
 		since_drop = 0
@@ -407,13 +501,11 @@ func land(p: Vector2, b: Dictionary) -> void:
 			nxt = pick()
 	while grid.size() > 0 and grid.back().all(func(v): return v == null):
 		grid.pop_back()
-	if grid.is_empty():
-		if levelmode:
-			won = true
-			score += 300 + 15 * maxi(0, par - shots)
-			Sfx.play("win")
-			finished.emit(true)
+	if levelmode:
+		if goal_done():
+			_win()
 			return
+	elif grid.is_empty():
 		score += 500 * level
 		say("¡Tablero limpio! +%d" % (500 * level), Vector2(W / 2, H / 2))
 		Sfx.play("win")
@@ -421,6 +513,30 @@ func land(p: Vector2, b: Dictionary) -> void:
 		_regen = 1.4
 		return
 	_check_lose()
+
+
+## Objetivo cumplido: lo que queda cae como bonificación.
+func _win() -> void:
+	won = true
+	var bonus := 0
+	for r in grid.size():
+		for c in grid[r].size():
+			var v = grid[r][c]
+			if v != null:
+				fx.append({"p": cell_pos(r, c), "v": Vector2(randf_range(-160, 160), randf_range(-420, -200)), "b": v, "g": true, "life": 2.0})
+				bonus += 10
+	grid = []
+	score += bonus + 300 + 15 * maxi(0, par - shots)
+	if hard:
+		score = int(score * 1.5)
+	happy_t = 2.0
+	say("¡Nivel superado!", Vector2(W / 2, H / 2 - 80))
+	Sfx.play("win")
+	finished.emit(true)
+
+
+func _rescue_fx(p: Vector2, v: Dictionary) -> void:
+	fx.append({"p": p, "v": Vector2(randf_range(-60, 60), -520), "b": v, "life": 1.6})
 
 
 ## Segunda oportunidad (anuncio recompensado): quita las filas de abajo y sube la plataforma.
@@ -466,6 +582,7 @@ func _check_lose() -> void:
 			return
 
 
+## Grupo del color del caramelo en (r, c). Los de dos colores se unen por cualquiera de los dos.
 func flood(r: int, c: int) -> Array:
 	var k: int = grid[r][c].c
 	var seen := {Vector2i(r, c): true}
@@ -475,7 +592,7 @@ func flood(r: int, c: int) -> Array:
 		var a: Vector2i = q.pop_back()
 		for n in nbrs(a.x, a.y):
 			var v = getc(n.x, n.y)
-			if v != null and not v.f and v.c == k and not seen.has(n):
+			if LevelGen.colored(v) and v.f == 0 and (v.c == k or v.c2 == k) and not seen.has(n):
 				seen[n] = true
 				out.append(n)
 				q.append(n)
@@ -501,7 +618,11 @@ func _drop_floating() -> int:
 		for c in grid[r].size():
 			var v = grid[r][c]
 			if v != null and not seen.has(Vector2i(r, c)):
-				fx.append({"p": cell_pos(r, c), "v": Vector2(randf_range(-120, 120), randf_range(-320, -160)), "b": v, "g": true, "life": 2.0})
+				if v.k == "bear":
+					rescued += 1
+					_rescue_fx(cell_pos(r, c), v)
+				else:
+					fx.append({"p": cell_pos(r, c), "v": Vector2(randf_range(-120, 120), randf_range(-320, -160)), "b": v, "g": true, "life": 2.0})
 				grid[r][c] = null
 				count += 1
 	return count
@@ -635,7 +756,7 @@ func info_text() -> String:
 	if mech.has("timer"):
 		return "Fila en %d s" % ceili(timer)
 	if levelmode:
-		return "Nivel %d" % level
+		return "Nivel %d · difícil" % level if hard else "Nivel %d" % level
 	return "Ronda %d" % level
 
 
@@ -666,7 +787,12 @@ func _draw_hud() -> void:
 			var col := Color.html("#ffd35c") if i < streak else Color(0.5, 0.5, 0.5, 0.5)
 			draw_colored_polygon(Arts.star_pts(box.position + Vector2(120 + i * 30, 32), 13, 5.5), col)
 	elif levelmode:
-		draw_string(font, tx, "Glaseados %d" % frosted(), HORIZONTAL_ALIGNMENT_LEFT, -1, tsz, ink)
+		var g := "Quedan %d" % colored_left()
+		if goal == "rescue":
+			g = "Ositos %d/%d" % [rescued, bears_total]
+		elif goal == "frost":
+			g = "Glaseados %d" % frosted()
+		draw_string(font, tx, g, HORIZONTAL_ALIGNMENT_LEFT, -1, tsz, ink)
 	else:
 		draw_string(font, tx, "Récord %s" % UI.fmt(maxi(best, score)), HORIZONTAL_ALIGNMENT_LEFT, -1, tsz, ink)
 	var lsz := int(20 * fsc)
