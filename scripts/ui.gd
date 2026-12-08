@@ -43,7 +43,7 @@ static func button(text: String, size: int = 36, kind: String = "main", art: Str
 	var bg := accent
 	var fg := Color.WHITE
 	if kind == "soft":
-		bg = panel
+		bg = panel.lerp(ink, 0.12)
 		fg = ink
 	elif kind == "ghost":
 		bg = Color(panel, 0.0)

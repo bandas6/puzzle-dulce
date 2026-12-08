@@ -9,6 +9,7 @@ Juego de burbujas para Android hecho en Godot 4.7. Disparas caramelos a una plat
 - **Puntos para desbloquear**: toda la puntuación que ganas se suma a tu monedero.
   - Modos: Marea sin fin (1.500), Cosecha (2.500), Racha estelar (4.000) y Contrarreloj (6.000).
   - Estilos de arte: Jardín (2.000), Noche (3.000), Arrecife (4.500) y Pixel (6.000). Cada estilo cambia caramelos, fondo, lanzador y personajes.
+- **Anuncios y compras** (AdMob y Google Play Billing): "seguir jugando" y "puntos x2" con anuncio recompensado, un anuncio entre cada 2 partidas y la compra "Quitar anuncios". En la PC se simulan. Ver [MONETIZACION.md](MONETIZACION.md).
 - Todo el arte se dibuja con código (sin imágenes) y los sonidos se sintetizan al arrancar.
 
 ## Estructura
@@ -22,6 +23,7 @@ Juego de burbujas para Android hecho en Godot 4.7. Disparas caramelos a una plat
 | `scripts/home.gd`, `scripts/game.gd` | Pantalla de inicio (desbloqueos) y pantalla de juego (pausa y fin de partida). |
 | `scripts/save_data.gd` | Guardado: puntos, nivel, estrellas, récords y desbloqueos. |
 | `scripts/sfx.gd` | Sonidos sintetizados. |
+| `scripts/monetization.gd`, `scripts/ads_config.gd` | Anuncios, compra "Quitar anuncios" y sus IDs. |
 | `tests/autoplay.gd` | Un bot juega todos los modos y comprueba los desbloqueos. |
 
 ## Probar
@@ -35,7 +37,7 @@ godot --headless --path . --import
 godot --headless --path . -- --autoplay
 ```
 
-Debe terminar con `DESBLOQUEO OK` y `AUTOPLAY OK`. Con la variable `SHOT_DIR=/carpeta` (y sin `--headless`) también guarda capturas de cada estilo.
+Debe terminar con `DESBLOQUEO OK`, `REVIVIR OK`, `ANUNCIOS OK` y `AUTOPLAY OK`. Con la variable `SHOT_DIR=/carpeta` (y sin `--headless`) también guarda capturas de cada estilo.
 
 ## Publicar en Google Play
 
@@ -45,4 +47,5 @@ Desde tu computadora:
 
 1. En Godot, *Editor → Ajustes del editor → Exportar → Android*: indica la ruta del Android SDK y de Java 17.
 2. *Proyecto → Instalar plantilla de compilación de Android*.
-3. *Proyecto → Exportar → Android*: cambia el nombre del paquete (`com.tuestudio.dulceria`), indica tu clave de subida en *Keystore → Release* y exporta como `.aab`.
+3. Confirma en *Proyecto → Configuración del proyecto → Plugins* que AdMob y GodotGooglePlayBilling están activados.
+4. *Proyecto → Exportar → Android*: cambia el nombre del paquete (`com.tuestudio.dulceria`), indica tu clave de subida en *Keystore → Release* y exporta como `.aab`.

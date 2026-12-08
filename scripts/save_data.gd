@@ -11,7 +11,8 @@ func _ready() -> void:
 
 func fresh() -> Dictionary:
 	return {"points": 0, "level": 1, "stars": {}, "best": {}, "arts": ["caramelo"],
-		"modes": ["niveles"], "art": "caramelo", "sound": true}
+		"modes": ["niveles"], "art": "caramelo", "sound": true,
+		"no_ads": false, "plays": 0, "ads": 0, "log": []}
 
 
 func load_data() -> void:
@@ -96,6 +97,22 @@ func total_stars() -> int:
 	for k in data.stars:
 		t += int(data.stars[k])
 	return t
+
+
+## Cuenta partidas terminadas (para espaciar los anuncios entre partidas).
+func count_play() -> void:
+	data.plays = int(data.plays) + 1
+	save()
+
+
+## Registro corto de eventos (anuncios, compras) para revisar en pruebas.
+func log_event(e: String, d: String = "") -> void:
+	var t := Time.get_time_string_from_system().substr(0, 5)
+	data.log.push_front({"t": t, "e": e, "d": d})
+	if data.log.size() > 12:
+		data.log.resize(12)
+	save()
+	print("[evento] ", e, " ", d)
 
 
 func finish_level(lvl: int, st: int) -> void:

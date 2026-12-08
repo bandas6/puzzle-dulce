@@ -5,3 +5,4 @@ export.log
 *.keystore
 *.jks
 *.tmp
+export_credentials.cfg

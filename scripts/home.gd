@@ -119,12 +119,38 @@ func _build() -> void:
 	for id in Catalog.ART_ORDER:
 		grid.add_child(_art_card(id, art, ink))
 
+	# Tienda y privacidad.
+	var shop := UI.panel(art)
+	col.add_child(shop)
+	var shv := VBoxContainer.new()
+	shv.add_theme_constant_override("separation", 16)
+	shop.add_child(shv)
+	shv.add_child(UI.label("Sin anuncios", 48, ink))
+	shv.add_child(UI.label("Una sola compra quita los anuncios entre partidas. Los anuncios opcionales (seguir jugando, puntos x2) siguen disponibles.", 24, Color(ink, 0.8)))
+	var noads := UI.button("Comprado" if Save.data.no_ads else "Quitar anuncios · " + Monetization.remove_ads_price, 32)
+	noads.disabled = bool(Save.data.no_ads)
+	noads.pressed.connect(func(): Monetization.buy_remove_ads(func(_ok): _build()))
+	shv.add_child(noads)
+	if Monetization.privacy_options_required:
+		var pv := UI.button("Privacidad de anuncios", 28, "ghost")
+		pv.pressed.connect(Monetization.show_privacy_options)
+		shv.add_child(pv)
+	if not (Monetization.ads_native or Monetization.billing_native):
+		shv.add_child(UI.label("En la PC los anuncios y la compra son simulados; en Android son reales.", 22, Color(ink, 0.7)))
+	if not Monetization.price_changed.is_connected(_on_store_change):
+		Monetization.price_changed.connect(_on_store_change)
+		Monetization.remove_ads_changed.connect(_on_store_change)
+
 	_toast = UI.panel(art, 20)
 	_toast.visible = false
 	_toast.set_anchors_preset(PRESET_CENTER_TOP)
 	_toast.position = Vector2(60, 30)
 	_toast.custom_minimum_size = Vector2(600, 0)
 	add_child(_toast)
+
+
+func _on_store_change(_a = null) -> void:
+	_build()
 
 
 func _mode_row(id: String, art: String, ink: Color) -> Control:

@@ -72,12 +72,13 @@ jobs:
 
       - name: Prueba automática (el bot juega todos los modos y prueba los desbloqueos)
         run: |
-          timeout 600 ~/godot/godot --headless --path . -- --autoplay 2>&1 | tee autoplay.log
+          FAST_ADS=1 timeout 600 ~/godot/godot --headless --path . -- --autoplay 2>&1 | tee autoplay.log
           if grep -q "SCRIPT ERROR" import.log autoplay.log; then
             echo "::error::Hay errores de script"; exit 1
           fi
           grep -q "AUTOPLAY OK" autoplay.log || { echo "::error::La prueba automática no terminó"; exit 1; }
           grep -q "DESBLOQUEO OK" autoplay.log || { echo "::error::Falló la prueba de desbloqueos"; exit 1; }
+          grep -q "REVIVIR OK" autoplay.log && grep -q "ANUNCIOS OK" autoplay.log || { echo "::error::Falló la prueba de anuncios"; exit 1; }
 
   compilar:
     name: Compilar y subir

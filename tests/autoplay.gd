@@ -87,6 +87,37 @@ func _run() -> void:
 	else:
 		print("DESBLOQUEO FALLÓ %s %s %s %d" % [u1, u2, u3, Save.points()])
 		ok = false
+	# Segunda oportunidad: la plataforma llega abajo y el anuncio la sube.
+	var rb := Board.new()
+	rb.interactive = false
+	add_child(rb)
+	rb.set_process(false)
+	rb.setup({}, "caramelo", 6, true)
+	while not rb.over:
+		rb.top += Board.RH
+		rb._check_lose()
+	rb.revive()
+	var low := 0.0
+	for r in rb.grid.size():
+		if rb.grid[r].any(func(v): return v != null):
+			low = rb.cell_pos(r, 0).y
+	if not rb.over and low + Board.R < Board.DANGER and not rb.grid.is_empty():
+		print("REVIVIR OK")
+	else:
+		print("REVIVIR FALLÓ over=%s bajo=%.0f" % [rb.over, low])
+		ok = false
+	rb.queue_free()
+	# Anuncios y compra simulados (en la PC no hay plugins).
+	var got := [false]
+	await Monetization.show_rewarded(func(): got[0] = true)
+	Save.data.plays = 2
+	var inter := [false]
+	await Monetization.maybe_interstitial(func(): inter[0] = true)
+	if got[0] and inter[0] and int(Save.data.ads) == 2 and not Monetization.busy:
+		print("ANUNCIOS OK")
+	else:
+		print("ANUNCIOS FALLÓ %s %s %d" % [got[0], inter[0], int(Save.data.ads)])
+		ok = false
 	var dir := OS.get_environment("SHOT_DIR")
 	if dir != "":
 		await _shots(dir)
@@ -138,3 +169,15 @@ func _shots(dir: String) -> void:
 	g._on_finished(true)
 	await get_tree().create_timer(1.3).timeout
 	await _snap(dir + "/ganar.png")
+	main.show_game("niveles", 5)
+	var g2 = main.screen
+	g2.board.set_process(false)
+	g2.board.score = 760
+	g2.board.over = true
+	g2._on_finished(false)
+	await get_tree().create_timer(1.3).timeout
+	await _snap(dir + "/perder.png")
+	main.show_home()
+	await get_tree().create_timer(0.3).timeout
+	main.screen.get_child(0).scroll_vertical = 5000
+	await _snap(dir + "/tienda.png")

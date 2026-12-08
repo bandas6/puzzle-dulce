@@ -7,6 +7,9 @@ var level := 1
 var board: Board
 var _popup: Control
 var _t := 0.0
+var _awarded := 0
+var _revived := false
+var _doubled := false
 
 
 func _ready() -> void:
@@ -49,7 +52,7 @@ func _draw() -> void:
 
 
 func _pause() -> void:
-	if _popup or board.over or board.won:
+	if _popup or board.over or board.won or Monetization.busy:
 		return
 	board.set_process(false)
 	board.interactive = false
@@ -66,7 +69,8 @@ func _pause() -> void:
 func _on_finished(win: bool) -> void:
 	board.interactive = false
 	var score := board.score
-	Save.add_points(score)
+	Save.add_points(score - _awarded)
+	_awarded = score
 	var stars := 0
 	var record := false
 	if mode == "niveles" and win:
@@ -93,11 +97,46 @@ func _on_finished(win: bool) -> void:
 	var hint := UI.label(_unlock_hint(), 24, Color(ink, 0.8))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(hint)
+	if not win and not _revived:
+		_btn(v, "Ver anuncio: seguir jugando", "main", _ad_revive)
+	if not _doubled and score > 0:
+		var dbl := UI.button("Ver anuncio: puntos x2", 30, "soft")
+		dbl.pressed.connect(func():
+			dbl.disabled = true
+			Monetization.show_rewarded(func():
+				_doubled = true
+				Save.add_points(score)
+				Save.log_event("recompensa", "puntos x2")
+				big.text = "%s puntos x2" % UI.fmt(score)
+				hint.text = _unlock_hint()
+				dbl.text = "¡Puntos duplicados!"
+				Sfx.play("coin"),
+			func(): dbl.disabled = false))
+		v.add_child(dbl)
 	if mode == "niveles" and win:
-		_btn(v, "Siguiente nivel", "main", func(): main.show_game("niveles", level + 1))
+		_btn(v, "Siguiente nivel", "main", func(): _leave(func(): main.show_game("niveles", level + 1)))
 	else:
-		_btn(v, "Otra vez", "main", func(): main.show_game(mode, level))
-	_btn(v, "Menú", "soft", func(): main.show_home())
+		_btn(v, "Otra vez", "soft", func(): _leave(func(): main.show_game(mode, level)))
+	_btn(v, "Menú", "ghost", func(): _leave(func(): main.show_home()))
+
+
+## Segunda oportunidad: anuncio recompensado y la partida sigue donde estaba.
+func _ad_revive() -> void:
+	_close_popup()
+	Monetization.show_rewarded(func():
+		_revived = true
+		Save.log_event("recompensa", "seguir jugando")
+		board.revive(),
+	func(): _on_finished(false))
+
+
+## Al salir de una partida terminada: cuenta la partida y, si toca, muestra el anuncio entre partidas.
+func _leave(go: Callable) -> void:
+	if Monetization.busy:
+		return
+	_close_popup()
+	Save.count_play()
+	Monetization.maybe_interstitial(go)
 
 
 ## Qué se puede desbloquear ahora o cuánto falta para lo siguiente.

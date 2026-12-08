@@ -423,6 +423,38 @@ func land(p: Vector2, b: Dictionary) -> void:
 	_check_lose()
 
 
+## Segunda oportunidad (anuncio recompensado): quita las filas de abajo y sube la plataforma.
+func revive() -> void:
+	top = maxf(TOP0, top - RH * 2)
+	var guard := 0
+	while guard < 4 and grid.size() > 1:
+		var low := -1
+		for r in grid.size():
+			if grid[r].any(func(v): return v != null):
+				low = r
+		if low < 1 or cell_pos(low, 0).y + R < DANGER - RH * 2.5:
+			break
+		for c in grid[low].size():
+			if grid[low][c] != null:
+				_burst(cell_pos(low, c), grid[low][c].c)
+		grid.resize(low)
+		guard += 1
+	_drop_floating()
+	since_drop = 0
+	if mech.has("timer"):
+		timer = float(mech.timer)
+	over = false
+	var cs := colors()
+	if not cs.is_empty():
+		if not cur.has("sp") and not cur.c in cs:
+			cur = pick()
+		if not nxt.has("sp") and not nxt.c in cs:
+			nxt = pick()
+	say("¡Otra oportunidad!", Vector2(W / 2, H / 2))
+	Sfx.play("power")
+	interactive = true
+
+
 func _check_lose() -> void:
 	if over:
 		return
